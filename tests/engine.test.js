@@ -66,6 +66,57 @@ test('Static Gambler Ruin exact closed-form probability (p=0.5, RR=1)', () => {
     Math.abs(res.expectedTrades - 24) < 1e-4,
     `Expected 24 trades, got ${res.expectedTrades}`
   );
+  // Conditional expected trades given pass = (N^2 - k^2) / 3 = (100 - 16) / 3 = 28
+  assert.ok(
+    Math.abs(res.expectedPassTrades - 28) < 1e-4,
+    `Expected 28 pass trades, got ${res.expectedPassTrades}`
+  );
+});
+
+test('Conditional expected pass trades matches Monte Carlo under Trailing Drawdown', () => {
+  const params = {
+    startBalance: 50000,
+    initialFloor: 48000,
+    targetBalance: 53000,
+    maxDrawdown: 2000,
+    drawdownMode: DRAWDOWN_MODES.TRAILING_UNCAPPED,
+    winRate: 0.45,
+    rr: 2.0,
+    riskAmount: 400,
+  };
+  const exact = solveExactPhase(params);
+  const rng = createRng(777);
+  let passes = 0;
+  let passTrades = 0;
+  for (let i = 0; i < 40000; i++) {
+    let bal = 50000;
+    let peak = 50000;
+    let floor = 48000;
+    let t = 0;
+    while (true) {
+      t++;
+      if (rng() < 0.45) {
+        bal += 800;
+        if (bal > peak) {
+          peak = bal;
+          floor = Math.max(48000, peak - 2000);
+        }
+        if (bal >= 53000) {
+          passes++;
+          passTrades += t;
+          break;
+        }
+      } else {
+        bal -= 400;
+        if (bal <= floor) break;
+      }
+    }
+  }
+  const mcPassTrades = passTrades / passes;
+  assert.ok(
+    Math.abs(exact.expectedPassTrades - mcPassTrades) < 0.35,
+    `Expected ~${mcPassTrades.toFixed(2)}, got ${exact.expectedPassTrades.toFixed(2)}`
+  );
 });
 
 test('One-shot max risk (R = MaxDD = 2000, RR = 2) equals winRate', () => {

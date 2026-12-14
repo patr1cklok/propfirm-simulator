@@ -218,7 +218,10 @@ function renderAll() {
   $('fn-roi-exp').className = `mono ${inspected.roi >= 0 ? 'accent-emerald' : 'accent-coral'}`;
   $('fn-roi-mc').textContent = `抽樣: ${cohort.roi >= 0 ? '+' : ''}${fmtPct(cohort.roi, 0)}`;
 
-  $('fn-avg-trades').textContent = `${inspected.evalExpectedTrades.toFixed(1)} 筆`;
+  $('fn-avg-trades').textContent =
+    inspected.evalExpectedPassTrades > 0
+      ? `${inspected.evalExpectedPassTrades.toFixed(1)} 筆`
+      : '—';
   const evPerAttempt = inspected.netProfit / Math.max(1, c.attempts);
   $('fn-ev-per-attempt').textContent = `單次 EV: ${fmtDollar(evPerAttempt)}`;
 
@@ -294,12 +297,15 @@ function renderTable(sweep) {
       const isSel = row.riskAmount === selR;
       const isBest = row.riskAmount === bestR;
       const roiCls = row.roi >= 0 ? 'accent-emerald' : 'accent-coral';
+      const avgPassTradesText =
+        row.evalExpectedPassTrades > 0 ? `${row.evalExpectedPassTrades.toFixed(1)} 筆` : '—';
       return `
         <tr data-risk="${row.riskAmount}" class="${isSel ? 'selected-row' : ''} ${isBest ? 'best-row' : ''}">
           <td>${fmtDollar(row.riskAmount)}</td>
           <td>${row.toleranceTrades.toFixed(1)}</td>
           <td>${fmtPct(row.evalStaticPassRate, 1)}</td>
           <td>${fmtPct(row.evalTrailingPassRate, 1)}</td>
+          <td>${avgPassTradesText}</td>
           <td>${fmtPct(row.overallFirstPayoutRate, 1)}</td>
           <td>${row.expectedFirstPayoutAccounts.toFixed(1)}</td>
           <td class="${roiCls}">${row.roi >= 0 ? '+' : ''}${fmtPct(row.roi, 0)}</td>

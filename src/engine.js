@@ -65,18 +65,18 @@ export function solveExactPhase({
   mcTrials = 24000,
 }) {
   if (targetBalance <= startBalance) {
-    return { passProb: 1, expectedTrades: 0, gridUnit: 1, exactGrid: true };
+    return { passProb: 1, expectedTrades: 0, expectedPassTrades: 0, gridUnit: 1, exactGrid: true };
   }
   if (startBalance <= initialFloor || riskAmount <= 0 || maxDrawdown <= 0) {
-    return { passProb: 0, expectedTrades: 0, gridUnit: 1, exactGrid: true };
+    return { passProb: 0, expectedTrades: 0, expectedPassTrades: 0, gridUnit: 1, exactGrid: true };
   }
   if (winRate <= 0) {
-    return { passProb: 0, expectedTrades: 1, gridUnit: 1, exactGrid: true };
+    return { passProb: 0, expectedTrades: 1, expectedPassTrades: 0, gridUnit: 1, exactGrid: true };
   }
   if (winRate >= 1) {
     const winAmt = riskAmount * rr;
     const trades = Math.ceil((targetBalance - startBalance) / winAmt);
-    return { passProb: 1, expectedTrades: trades, gridUnit: 1, exactGrid: true };
+    return { passProb: 1, expectedTrades: trades, expectedPassTrades: trades, gridUnit: 1, exactGrid: true };
   }
 
   const startOffset = startBalance - initialFloor;
@@ -104,6 +104,7 @@ export function solveExactPhase({
     let s = 2463534242;
     let passes = 0;
     let totalTrades = 0;
+    let totalPassTrades = 0;
     const lockFloor =
       drawdownMode === DRAWDOWN_MODES.TRAILING_CAPPED && lockFloorBalance !== null
         ? lockFloorBalance
@@ -133,6 +134,7 @@ export function solveExactPhase({
           }
           if (bal >= targetBalance) {
             passes++;
+            totalPassTrades += trades;
             break;
           }
         } else {
@@ -146,6 +148,7 @@ export function solveExactPhase({
     return {
       passProb: passes / mcTrials,
       expectedTrades: totalTrades / mcTrials,
+      expectedPassTrades: passes > 0 ? totalPassTrades / passes : 0,
       gridUnit: exactUnit,
       exactGrid: false,
     };
@@ -176,21 +179,29 @@ export function solveExactPhase({
   if (drawdownMode === DRAWDOWN_MODES.STATIC) {
     const prob = new Float64Array(T + 1);
     const trades = new Float64Array(T + 1);
+    const passWeight = new Float64Array(T + 1);
     prob[T] = 1;
 
-    for (let iter = 0; iter < 500; iter++) {
+    for (let iter = 0; iter < 600; iter++) {
       let maxDiff = 0;
       for (let x = 1; x < T; x++) {
         const winNext = x + W >= T ? 1 : prob[x + W];
         const lossNext = x - L <= 0 ? 0 : prob[x - L];
         const np = p * winNext + q * lossNext;
-        const diff = Math.abs(np - prob[x]);
-        if (diff > maxDiff) maxDiff = diff;
-        prob[x] = np;
 
         const winT = x + W >= T ? 0 : trades[x + W];
         const lossT = x - L <= 0 ? 0 : trades[x - L];
-        trades[x] = 1 + p * winT + q * lossT;
+        const nt = 1 + p * winT + q * lossT;
+
+        const winW = x + W >= T ? 0 : passWeight[x + W];
+        const lossW = x - L <= 0 ? 0 : passWeight[x - L];
+        const nw = np + p * winW + q * lossW;
+
+        const diff = Math.max(Math.abs(np - prob[x]), Math.abs(nw - passWeight[x]) * 0.01);
+        if (diff > maxDiff) maxDiff = diff;
+        prob[x] = np;
+        trades[x] = nt;
+        passWeight[x] = nw;
       }
       if (maxDiff < 1e-11) break;
     }
@@ -198,6 +209,7 @@ export function solveExactPhase({
     return {
       passProb: prob[S],
       expectedTrades: trades[S],
+      expectedPassTrades: prob[S] > 1e-9 ? passWeight[S] / prob[S] : 0,
       gridUnit: unit,
       exactGrid: true,
     };
@@ -205,13 +217,17 @@ export function solveExactPhase({
 
   const diagProb = new Float64Array(T + 1);
   const diagTrades = new Float64Array(T + 1);
+  const diagPassWeight = new Float64Array(T + 1);
   diagProb[T] = 1;
   diagTrades[T] = 0;
+  diagPassWeight[T] = 0;
 
   let prevProb = new Float64Array(T + 1);
   let prevTrades = new Float64Array(T + 1);
+  let prevPassWeight = new Float64Array(T + 1);
   let resultProb = 0;
   let resultTrades = 0;
+  let resultPassWeight = 0;
 
   const capH =
     drawdownMode === DRAWDOWN_MODES.TRAILING_CAPPED && lockUnits !== null
@@ -222,61 +238,75 @@ export function solveExactPhase({
     const fl = floorAtPeak(h);
     const curProb = new Float64Array(T + 1);
     const curTrades = new Float64Array(T + 1);
+    const curPassWeight = new Float64Array(T + 1);
 
     if (h < T - 1) {
       for (let x = fl + 1; x <= h; x++) {
         curProb[x] = prevProb[x];
         curTrades[x] = prevTrades[x];
+        curPassWeight[x] = prevPassWeight[x];
       }
     }
 
-    const maxIter = h >= capH ? 350 : 220;
+    const maxIter = h >= capH ? 400 : 280;
     for (let iter = 0; iter < maxIter; iter++) {
       let maxDiff = 0;
       for (let x = fl + 1; x <= h; x++) {
         const nxWin = x + W;
         let wp;
         let wt;
+        let ww;
         if (nxWin >= T) {
           wp = 1;
           wt = 0;
+          ww = 0;
         } else if (nxWin > h) {
           wp = diagProb[nxWin];
           wt = diagTrades[nxWin];
+          ww = diagPassWeight[nxWin];
         } else {
           wp = curProb[nxWin];
           wt = curTrades[nxWin];
+          ww = curPassWeight[nxWin];
         }
 
         const nxLoss = x - L;
         const lp = nxLoss <= fl ? 0 : curProb[nxLoss];
         const lt = nxLoss <= fl ? 0 : curTrades[nxLoss];
+        const lw = nxLoss <= fl ? 0 : curPassWeight[nxLoss];
 
         const np = p * wp + q * lp;
         const nt = 1 + p * wt + q * lt;
+        const nw = np + p * ww + q * lw;
 
-        const diff = Math.abs(np - curProb[x]);
+        const diff = Math.max(Math.abs(np - curProb[x]), Math.abs(nw - curPassWeight[x]) * 0.01);
         if (diff > maxDiff) maxDiff = diff;
         curProb[x] = np;
         curTrades[x] = nt;
+        curPassWeight[x] = nw;
       }
       if (maxDiff < 1e-10) break;
     }
 
     diagProb[h] = curProb[h];
     diagTrades[h] = curTrades[h];
+    diagPassWeight[h] = curPassWeight[h];
     prevProb = curProb;
     prevTrades = curTrades;
+    prevPassWeight = curPassWeight;
 
     if (h === S) {
       resultProb = curProb[S];
       resultTrades = curTrades[S];
+      resultPassWeight = curPassWeight[S];
     }
   }
 
+  const clampedProb = Math.max(0, Math.min(1, resultProb));
   return {
-    passProb: Math.max(0, Math.min(1, resultProb)),
+    passProb: clampedProb,
     expectedTrades: resultTrades,
+    expectedPassTrades: clampedProb > 1e-9 ? resultPassWeight / clampedProb : 0,
     gridUnit: unit,
     exactGrid: true,
   };
@@ -441,6 +471,7 @@ export function evaluateRiskPoint(config, riskAmount, options = {}) {
     evalTrailingPassRate: evalTrailingRes.passProb,
     trailingPenalty: evalStaticRes.passProb - evalTrailingRes.passProb,
     evalExpectedTrades: evalRes.expectedTrades,
+    evalExpectedPassTrades: evalRes.expectedPassTrades,
     fundedFirstPayoutGivenPass,
     subsequentCycleProb,
     overallFirstPayoutRate,
