@@ -1,0 +1,146 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DEFAULT_CONFIG,
+  DRAWDOWN_MODES,
+  solveExactPhase,
+  evaluateRiskPoint,
+  generateRiskSweep,
+  runCohortSimulation,
+  generateSensitivityMatrix,
+  createRng,
+} from '../src/engine.js';
+
+function mcPhase(params, trials = 40000, seed = 12345) {
+  const rng = createRng(seed);
+  let passes = 0;
+  const winAmt = params.riskAmount * params.rr;
+  for (let i = 0; i < trials; i++) {
+    let bal = params.startBalance;
+    let peak = params.startBalance;
+    let floor = params.initialFloor;
+    while (true) {
+      if (rng() < params.winRate) {
+        bal += winAmt;
+        if (bal > peak) {
+          peak = bal;
+          if (params.drawdownMode !== DRAWDOWN_MODES.STATIC) {
+            const raw = Math.max(params.initialFloor, peak - params.maxDrawdown);
+            floor =
+              params.drawdownMode === DRAWDOWN_MODES.TRAILING_CAPPED &&
+              params.lockFloorBalance !== null
+                ? Math.min(raw, params.lockFloorBalance)
+                : raw;
+          }
+        }
+        if (bal >= params.targetBalance) {
+          passes++;
+          break;
+        }
+      } else {
+        bal -= params.riskAmount;
+        if (bal <= floor) {
+          break;
+        }
+      }
+    }
+  }
+  return passes / trials;
+}
+
+test('Static Gambler Ruin exact closed-form probability (p=0.5, RR=1)', () => {
+  const res = solveExactPhase({
+    startBalance: 50000,
+    initialFloor: 48000,
+    targetBalance: 53000,
+    maxDrawdown: 2000,
+    drawdownMode: DRAWDOWN_MODES.STATIC,
+    winRate: 0.5,
+    rr: 1.0,
+    riskAmount: 500,
+  });
+  // Start = 4 steps above floor, Target = 10 steps above floor -> exact = 4/10 = 0.4
+  assert.ok(Math.abs(res.passProb - 0.4) < 1e-6, `Expected 0.4, got ${res.passProb}`);
+  // Expected trades for symmetric ruin = 4 * 6 = 24
+  assert.ok(
+    Math.abs(res.expectedTrades - 24) < 1e-4,
+    `Expected 24 trades, got ${res.expectedTrades}`
+  );
+});
+
+test('One-shot max risk (R = MaxDD = 2000, RR = 2) equals winRate', () => {
+  for (const mode of [
+    DRAWDOWN_MODES.STATIC,
+    DRAWDOWN_MODES.TRAILING_UNCAPPED,
+    DRAWDOWN_MODES.TRAILING_CAPPED,
+  ]) {
+    const res = solveExactPhase({
+      startBalance: 50000,
+      initialFloor: 48000,
+      targetBalance: 53000,
+      maxDrawdown: 2000,
+      drawdownMode: mode,
+      lockFloorBalance: 50100,
+      winRate: 0.45,
+      rr: 2.0,
+      riskAmount: 2000,
+    });
+    assert.ok(Math.abs(res.passProb - 0.45) < 1e-6, `Mode ${mode}: got ${res.passProb}`);
+  }
+});
+
+test('DP matches 40,000-trial Monte Carlo across Static, Trailing Uncapped, and Trailing Capped', () => {
+  const cases = [
+    { mode: DRAWDOWN_MODES.STATIC, risk: 400, wr: 0.45, rr: 2.0 },
+    { mode: DRAWDOWN_MODES.TRAILING_UNCAPPED, risk: 400, wr: 0.45, rr: 2.0 },
+    { mode: DRAWDOWN_MODES.TRAILING_CAPPED, risk: 400, wr: 0.45, rr: 2.0 },
+    { mode: DRAWDOWN_MODES.TRAILING_UNCAPPED, risk: 333, wr: 0.52, rr: 1.7 },
+    { mode: DRAWDOWN_MODES.TRAILING_CAPPED, risk: 250, wr: 0.4, rr: 2.5 },
+  ];
+
+  for (const c of cases) {
+    const params = {
+      startBalance: 50000,
+      initialFloor: 48000,
+      targetBalance: 53000,
+      maxDrawdown: 2000,
+      drawdownMode: c.mode,
+      lockFloorBalance: 50100,
+      winRate: c.wr,
+      rr: c.rr,
+      riskAmount: c.risk,
+    };
+    const exact = solveExactPhase(params);
+    const mc = mcPhase(params, 40000, 999);
+    const diff = Math.abs(exact.passProb - mc);
+    assert.ok(
+      diff < 0.012,
+      `Mismatch for ${c.mode} R=${c.risk}: exact=${exact.passProb.toFixed(4)}, mc=${mc.toFixed(4)}`
+    );
+  }
+});
+
+test('Trailing Drawdown penalizes pass rate compared to Static Drawdown', () => {
+  const pt = evaluateRiskPoint(DEFAULT_CONFIG, 400);
+  assert.ok(
+    pt.evalStaticPassRate > pt.evalTrailingPassRate,
+    `Static (${pt.evalStaticPassRate}) should exceed Trailing (${pt.evalTrailingPassRate})`
+  );
+  assert.equal(pt.payoutPerCycle, 900);
+});
+
+test('100-account cohort simulation and sweep performance', () => {
+  const t0 = performance.now();
+  const sweep = generateRiskSweep(DEFAULT_CONFIG);
+  const cohort = runCohortSimulation(DEFAULT_CONFIG, sweep.bestRoi.riskAmount, 42, 30);
+  const matrix = generateSensitivityMatrix(DEFAULT_CONFIG);
+  const elapsed = performance.now() - t0;
+
+  assert.ok(sweep.results.length >= 10);
+  assert.ok(cohort.attempts === 100);
+  assert.ok(cohort.evalPasses >= cohort.firstPayoutPasses);
+  assert.equal(cohort.totalCost, 100 * DEFAULT_CONFIG.evalCost);
+  assert.equal(cohort.grossPayout, cohort.firstPayoutPasses * 900);
+  assert.ok(matrix.cells.length > 0);
+  assert.ok(elapsed < 500, `Full computation took too long: ${elapsed.toFixed(1)}ms`);
+});

@@ -1,0 +1,31 @@
+{
+  "name": "PropFirm Simulation — 策略最佳化 & ROI 模擬器",
+  "short_name": "PropFirm Sim",
+  "description": "以馬可夫鏈精算與蒙地卡羅模擬計算 Propfirm 最佳單筆風險 $R、Trailing vs Static 回撤影響與 ROI。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#090d14",
+  "theme_color": "#090d14",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

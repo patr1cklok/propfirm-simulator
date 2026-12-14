@@ -1,0 +1,11 @@
+{
+  "name": "propfirm-simulator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Mathematical propfirm evaluation, trailing/static drawdown, and ROI simulator PWA",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "start": "npx serve ."
+  }
+}

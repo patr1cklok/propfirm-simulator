@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f17" />
+  <meta name="description" content="PropFirm Simulation — 以馬可夫鏈精算與蒙地卡羅模擬找出應對 Propfirm 的最佳風險金額 ($R)、過關率、Trailing vs Static 回撤差異與 ROI。" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PropFirm Sim" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <title>PropFirm Simulation — 策略最佳化 &amp; ROI 模擬器</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="top-bar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">PF</div>
+        <div>
+          <h1>PropFirm Simulation</h1>
+          <p class="subtitle">馬可夫鏈精算 × 蒙地卡羅模擬 · 最佳 R 金額與 ROI 優化器</p>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <div class="preset-group" role="group" aria-label="預設規則模板">
+          <button type="button" class="pill-btn active" data-preset="apex_default">Apex 50K ($2K DD)</button>
+          <button type="button" class="pill-btn" data-preset="apex_standard">Apex 50K ($2.5K DD)</button>
+          <button type="button" class="pill-btn" data-preset="static_50k">Static 50K ($2K DD)</button>
+        </div>
+        <button type="button" id="btn-reroll" class="action-btn" title="重新抽樣蒙地卡羅模擬">🎲 重新抽樣</button>
+        <button type="button" id="btn-reset" class="action-btn" title="重設為預設參數">↺ 重設</button>
+        <button type="button" id="btn-install" class="action-btn accent" hidden>⬇ 安裝 PWA</button>
+        <button type="button" id="btn-theme" class="icon-btn" title="切換深色/淺色模式" aria-label="切換深色或淺色模式">◐</button>
+      </div>
+    </header>
+
+    <!-- Bento Grid -->
+    <main class="bento-grid">
+
+      <!-- Card 1: Strategy Edge Inputs (4 cols) -->
+      <section class="bento-card span-4" id="card-strategy">
+        <div class="card-head">
+          <div>
+            <span class="card-kicker">01 · STRATEGY EDGE</span>
+            <h2>交易策略參數</h2>
+          </div>
+          <span id="edge-badge" class="status-badge positive">正期望值策略</span>
+        </div>
+
+        <div class="control-stack">
+          <div class="field-row">
+            <div class="field-label">
+              <label for="input-winrate">策略勝率 (Win Rate)</label>
+              <span class="value-readout"><span id="readout-winrate">45.0</span>%</span>
+            </div>
+            <div class="slider-pair">
+              <input id="slider-winrate" type="range" min="10" max="85" step="0.5" value="45" />
+              <input id="input-winrate" type="number" min="5" max="95" step="0.5" value="45" />
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field-label">
+              <label for="input-rr">盈虧比 (Risk : Reward = 1 : X)</label>
+              <span class="value-readout">1 : <span id="readout-rr">2.0</span></span>
+            </div>
+            <div class="slider-pair">
+              <input id="slider-rr" type="range" min="0.5" max="6.0" step="0.1" value="2.0" />
+              <input id="input-rr" type="number" min="0.2" max="15" step="0.1" value="2.0" />
+            </div>
+          </div>
+
+          <div class="mini-stats-grid">
+            <div class="mini-stat">
+              <span class="mini-label">單筆期望值</span>
+              <strong id="stat-expectancy" class="mono">+0.35R</strong>
+            </div>
+            <div class="mini-stat">
+              <span class="mini-label">損益兩平勝率</span>
+              <strong id="stat-breakeven" class="mono">33.3%</strong>
+            </div>
+            <div class="mini-stat">
+              <span class="mini-label">Kelly 建議</span>
+              <strong id="stat-kelly" class="mono">17.5%</strong>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Card 2: Propfirm Rules & Cost Inputs (4 cols) -->
+      <section class="bento-card span-4" id="card-rules">
+        <div class="card-head">
+          <div>
+            <span class="card-kicker">02 · PROPFIRM RULES &amp; COST</span>
+            <h2>帳戶規則與出金設定</h2>
+          </div>
+          <span class="chip-info">Apex 參考預設</span>
+        </div>
+
+        <div class="form-grid-2">
+          <label class="num-field">
+            <span>本金規模 ($)</span>
+            <input id="input-balance" type="number" min="5000" step="1000" value="50000" />
+          </label>
+          <label class="num-field">
+            <span>最大回撤 DD ($)</span>
+            <input id="input-dd" type="number" min="200" step="100" value="2000" />
+          </label>
+          <label class="num-field">
+            <span>考核利潤目標 ($)</span>
+            <input id="input-target" type="number" min="200" step="100" value="3000" />
+          </label>
+          <label class="num-field">
+            <span>考核回撤模式</span>
+            <select id="select-eval-dd-mode">
+              <option value="trailing_uncapped">Trailing 追蹤回撤</option>
+              <option value="trailing_capped">Trailing 鎖定保本 (+100)</option>
+              <option value="static">Static 靜態回撤</option>
+            </select>
+          </label>
+          <label class="num-field">
+            <span>出金門檻餘額 ($)</span>
+            <input id="input-payout-threshold" type="number" min="5000" step="100" value="53000" />
+          </label>
+          <label class="num-field">
+            <span>出金後最低維持 ($)</span>
+            <input id="input-min-remaining" type="number" min="5000" step="100" value="52100" />
+          </label>
+          <label class="num-field">
+            <span>單次考核費用 ($)</span>
+            <input id="input-eval-cost" type="number" min="0" step="5" value="50" />
+          </label>
+          <label class="num-field">
+            <span>過關啟動費 PA ($)</span>
+            <div class="input-with-chip">
+              <input id="input-pa-fee" type="number" min="0" step="5" value="0" />
+              <button type="button" id="btn-apex-pa" class="tiny-chip" title="切換 Apex PA 啟動費 $140 / $0">PA $140</button>
+            </div>
+          </label>
+          <label class="num-field">
+            <span>模擬投入次數</span>
+            <input id="input-attempts" type="number" min="1" max="10000" step="10" value="100" />
+          </label>
+          <label class="num-field">
+            <span>出金帳戶模式</span>
+            <select id="select-funded-dd-mode">
+              <option value="trailing_capped">Apex PA (鎖定 +$100)</option>
+              <option value="trailing_uncapped">Trailing 持續追蹤</option>
+              <option value="static">Static 靜態回撤</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="rules-footer">
+          <span>單次達標可出金：<strong id="stat-payout-amount" class="mono accent-emerald">$900</strong></span>
+          <label class="toggle-inline">
+            <input id="toggle-multicycle" type="checkbox" />
+            <span>計入後續多次出金 (最多4次)</span>
+          </label>
+        </div>
+      </section>
+
+      <!-- Card 3: Optimal Recommendation Hero (4 cols) -->
+      <section class="bento-card span-4 hero-card" id="card-optimal">
+        <div class="card-head">
+          <div>
+            <span class="card-kicker">03 · MATHEMATICAL OPTIMUM</span>
+            <h2>最佳策略建議</h2>
+          </div>
+          <button type="button" id="btn-apply-best" class="tiny-btn">套用最佳 R</button>
+        </div>
+
+        <div class="hero-metrics">
+          <div class="hero-primary">
+            <span class="hero-label">最佳 ROI 單筆風險 ($R)</span>
+            <div class="hero-value-row">
+              <strong id="opt-best-r" class="mono">$400</strong>
+              <span id="opt-best-tol" class="hero-sub">容錯 5.0 筆虧損</span>
+            </div>
+          </div>
+
+          <div class="hero-kpis">
+            <div class="kpi-box">
+              <span>預期最高 ROI</span>
+              <strong id="opt-best-roi" class="mono">+0%</strong>
+            </div>
+            <div class="kpi-box">
+              <span>最佳過關率 R</span>
+              <strong id="opt-pass-r" class="mono">$250</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="inspector-box">
+          <div class="field-label">
+            <label for="slider-inspect-r">目前檢視風險金額 ($R)</label>
+            <span class="value-readout mono" id="readout-inspect-r">$400</span>
+          </div>
+          <input id="slider-inspect-r" type="range" min="50" max="2000" step="50" value="400" />
+          <div id="risk-warning" class="risk-warning" hidden></div>
+        </div>
+
+        <p id="math-insight-text" class="insight-text">正在計算最佳數學解...</p>
+      </section>
+
+      <!-- Card 4: 100-Account Funnel & ROI (6 cols) -->
+      <section class="bento-card span-6" id="card-funnel">
+        <div class="card-head">
+          <div>
+            <span class="card-kicker">04 · COHORT ROI FUNNEL</span>
+            <h2>投入 <span id="funnel-attempts-title">100</span> 次帳戶結果與 ROI 分析</h2>
+          </div>
+          <span class="chip-info mono" id="funnel-r-chip">R = $400</span>
+        </div>
+
+        <div class="funnel-bars">
+          <div class="funnel-stage">
+            <div class="funnel-meta">
+              <span>1. 購買考核帳戶</span>
+              <span class="mono"><strong id="fn-start-count">100</strong> 個 · 總成本 <strong id="fn-total-cost" class="accent-coral">$5,000</strong></span>
+            </div>
+            <div class="bar-track"><div class="bar-fill base" style="width: 100%"></div></div>
+          </div>
+
+          <div class="funnel-stage">
+            <div class="funnel-meta">
+              <span>2. 通過考核 (達標 <span id="fn-eval-target-lbl">$53,000</span>)</span>
+              <span class="mono">
+                數學期望 <strong id="fn-eval-pass-exp">0.0</strong> 個 (<strong id="fn-eval-rate">0%</strong>)
+                · 抽樣 <strong id="fn-eval-pass-mc">0</strong> 個
+              </span>
+            </div>
+            <div class="bar-track"><div id="bar-eval-pass" class="bar-fill indigo" style="width: 0%"></div></div>
+          </div>
+
+          <div class="funnel-stage">
+            <div class="funnel-meta">
+              <span>3. 成功達標出金 (達 <span id="fn-payout-target-lbl">$53,000</span> 出 <strong id="fn-payout-each">$900</strong>)</span>
+              <span class="mono">
+                數學期望 <strong id="fn-payout-exp">0.0</strong> 個 (<strong id="fn-overall-rate">0%</strong>)
+                · 抽樣 <strong id="fn-payout-mc">0</strong> 個
+              </span>
+            </div>
+            <div class="bar-track"><div id="bar-payout-pass" class="bar-fill emerald" style="width: 0%"></div></div>
+          </div>
+        </div>
+
+        <div class="roi-summary-grid">
+          <div class="roi-tile">
+            <span>預期總出金 (數學)</span>
+            <strong id="fn-gross-exp" class="mono">$0</strong>
+            <small id="fn-gross-mc" class="mono">抽樣: $0</small>
+          </div>
+          <div class="roi-tile">
+            <span>預期淨利潤 (數學)</span>
+            <strong id="fn-net-exp" class="mono">$0</strong>
+            <small id="fn-net-mc" class="mono">抽樣: $0</small>
+          </div>
+          <div class="roi-tile highlight">
+            <span>預期 ROI (數學)</span>
+            <strong id="fn-roi-exp" class="mono">0%</strong>
+            <small id="fn-roi-mc" class="mono">抽樣: 0%</small>
+          </div>
+          <div class="roi-tile">
+            <span>平均過關交易數</span>
+            <strong id="fn-avg-trades" class="mono">0 筆</strong>
+            <small id="fn-ev-per-attempt" class="mono">單次 EV: $0</small>
+          </div>
+        </div>
+      </section>
+
+      <!-- Card 5: Trailing vs Static Drawdown Impact (6 cols) -->
+      <section class="bento-card span-6" id="card-dd-compare">
+        <div class="card-head">
+          <div>
+            <span class="card-kicker">05 · DRAWDOWN MECHANICS IMPACT</span>
+            <h2>Trailing vs Static 回撤對過關率影響</h2>
+          </div>
+          <span class="chip-info mono" id="dd-r-chip">R = $400</span>
+        </div>
+
+        <div class="dd-compare-list">
+          <div class="dd-row">
+            <div class="dd-row-head">
+              <span>Static Drawdown (靜態固定爆倉線 <span id="dd-static-floor" class="mono">$48,000</span>)</span>
+              <strong id="dd-static-pct" class="mono accent-cyan">0.0%</strong>
+            </div>
+            <div class="bar-track"><div id="bar-dd-static" class="bar-fill cyan" style="width: 0%"></div></div>
+          </div>
+
+          <div class="dd-row">
+            <div class="dd-row-head">
+              <span>Apex PA 鎖定保本 Trailing (爆倉線最高鎖在 <span id="dd-capped-floor" class="mono">$50,100</span>)</span>
+              <strong id="dd-capped-pct" class="mono accent-emerald">0.0%</strong>
+            </div>
+            <div class="bar-track"><div id="bar-dd-capped" class="bar-fill emerald" style="width: 0%"></div></div>
+          </div>
+
+          <div class="dd-row">
+            <div class="dd-row-head">
+              <span>Trailing Drawdown (持續追蹤最高淨值 HWM)</span>
+              <strong id="dd-trailing-pct" class="mono accent-indigo">0.0%</strong>
+            </div>
+            <div class="bar-track"><div id="bar-dd-trailing" class="bar-fill indigo" style="width: 0%"></div></div>
+          </div>
+        </div>
+
+        <div class="dd-penalty-box">
+          <div>
+            <span class="mini-label">Trailing 懲罰幅度</span>
+            <strong id="dd-penalty-diff" class="mono accent-amber">-0.0%</strong>
+          </div>
+          <p id="dd-penalty-explain" class="dd-explain">
+            Trailing Drawdown 會隨浮盈/已實現新高上移爆倉線，壓縮回撤緩衝，使正期望值策略更需控制單筆 $R 以避免高點回吐爆倉。
+          </p>
+        </div>
+      </section>
+
+      <!-- Card 6: Pass Rate & ROI vs Risk Chart (7 cols) -->
+      <section class="bento-card span-7" id="card-curve">
+        <div class="card-head">
+          <div>
+            <span class="card-kicker">06 · RISK SWEEP OPTIMIZATION</span>
+            <h2>不同 $R 金額對過關率與 ROI 影響曲線</h2>
+          </div>
+          <div class="chart-legend-controls">
+            <button type="button" class="pill-btn small active" data-chart-mode="all">全部曲線</button>
+            <button type="button" class="pill-btn small" data-chart-mode="rates">僅過關率</button>
+            <button type="button" class="pill-btn small" data-chart-mode="roi">僅 ROI</button>
+          </div>
+        </div>
+
+        <div class="legend-strip">
+          <span><i class="dot cyan"></i> Static 過關率</span>
+          <span><i class="dot indigo"></i> Trailing 過關率</span>
+          <span><i class="dot emerald"></i> 綜合出金率</span>
+          <span><i class="dot amber"></i> 預期 ROI (%)</span>
+          <span class="legend-hint">點擊曲線節點可切換檢視 $R</span>
+        </div>
+
+        <div id="chart-risk-curve" class="chart-box"></div>
+      </section>
+
+      <!-- Card 7: Monte Carlo Equity Paths (5 cols) -->
+      <section class="bento-card span-5" id="card-fan">
+        <div class="card-head">
+          <div>
+            <span class="card-kicker">07 · MONTE CARLO PATHS</span>
+            <h2>模擬資金曲線與追蹤爆倉線</h2>
+          </div>
+          <span class="chip-info">前 36 個帳戶</span>
+        </div>
+
+        <div class="legend-strip">
+          <span><i class="dot emerald"></i> 通過考核</span>
+          <span><i class="dot coral"></i> 觸及回撤爆倉</span>
+          <span><i class="dot amber"></i> 範例 Trailing 爆倉線</span>
+        </div>
+
+        <div id="chart-equity-fan" class="chart-box"></div>
+      </section>
+
+      <!-- Card 8: Combinations Comparison Table (7 cols) -->
+      <section class="bento-card span-7" id="card-table">
+        <div class="card-head">
+          <div>
+            <span class="card-kicker">08 · STRATEGY COMBINATIONS MATRIX</span>
+            <h2>各 $R 風險組合精算比較表</h2>
+          </div>
+          <span class="chip-info">點擊任一列選取 $R</span>
+        </div>
+
+        <div class="table-scroll">
+          <table class="combo-table">
+            <thead>
+              <tr>
+                <th>單筆 $R</th>
+                <th>容錯次數</th>
+                <th>Static 過關</th>
+                <th>Trailing 過關</th>
+                <th>綜合出金率</th>
+                <th>100次出金數</th>
+                <th>預期 ROI</th>
+              </tr>
+            </thead>
+            <tbody id="combo-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Card 9: Win Rate x RR Sensitivity Heatmap (5 cols) -->
+      <section class="bento-card span-5" id="card-heatmap">
+        <div class="card-head">
+          <div>
+            <span class="card-kicker">09 · EDGE SENSITIVITY</span>
+            <h2>勝率 × 盈虧比 最佳組合熱力圖</h2>
+          </div>
+          <span class="chip-info">格內顯示最佳 $R 與 ROI</span>
+        </div>
+
+        <div id="heatmap-container" class="heatmap-wrap"></div>
+      </section>
+
+    </main>
+
+    <footer class="app-footer">
+      <span>PropFirm Simulation · 純前端離線 PWA（精算馬可夫鏈 DP + 蒙地卡羅模擬）</span>
+      <span>數學模型僅供風險管理與統計研究參考，非投資建議。</span>
+    </footer>
+  </div>
+
+  <!-- iOS / Manual PWA Install Dialog -->
+  <div id="ios-install-modal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <h3>以 PWA App 方式安裝開啟</h3>
+      <p>在 Safari / Chrome 中即可將本工具加入主畫面並離線使用：</p>
+      <ol>
+        <li>iOS Safari：點擊底部「分享」圖示，選擇 <strong>「加入主畫面」</strong>。</li>
+        <li>Desktop Chrome / Edge：點擊網址列右側的 <strong>「安裝 PropFirm Simulation」</strong> 圖示。</li>
+      </ol>
+      <button type="button" id="btn-close-modal" class="action-btn accent">知道了</button>
+    </div>
+  </div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
