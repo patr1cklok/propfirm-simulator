@@ -384,6 +384,8 @@
                 <th>Static 過關</th>
                 <th>Trailing 過關</th>
                 <th>平均通關次數</th>
+                <th>Days 考核天數</th>
+                <th>Days 出金總天數</th>
                 <th>綜合出金率</th>
                 <th>100次出金數</th>
                 <th>預期 ROI</th>
@@ -405,6 +407,140 @@
         </div>
 
         <div id="heatmap-container" class="heatmap-wrap"></div>
+      </section>
+
+      <!-- Card 10: Days to Pass & Payout -->
+      <section class="bento-card span-12" id="card-days">
+        <div class="card-head">
+          <div>
+            <span class="card-kicker">10 · DAYS TO PASS &amp; PAYOUT</span>
+            <h2>Days 指標：預期考核過關天數 &amp; 出金天數</h2>
+          </div>
+          <span class="chip-info mono" id="days-r-chip">R = $400</span>
+        </div>
+
+        <div class="days-rule-grid">
+          <label class="num-field">
+            <span>每日最多交易數</span>
+            <input id="input-daily-max-trades" type="number" min="1" max="10" step="1" value="2" />
+          </label>
+          <label class="num-field">
+            <span>單筆獲利 (R)</span>
+            <input id="input-daily-win-r" type="number" min="0.1" max="10" step="0.1" value="1.5" />
+          </label>
+          <label class="num-field">
+            <span>單筆虧損 (R)</span>
+            <input id="input-daily-loss-r" type="number" min="0.1" max="10" step="0.1" value="1" />
+          </label>
+          <div class="days-rule-note">
+            <strong id="days-daily-range" class="mono">每日區間：-2.0R ~ +1.5R</strong>
+            <span>首筆獲利即停止當日交易 · 勝率沿用上方策略設定 · 靜態回撤以每日收盤 (EOD) 重算：EOD 餘額 − 最大回撤（只上調，例：EOD 餘額 $50,300 → 回撤線 $48,300）</span>
+          </div>
+        </div>
+
+        <div class="roi-summary-grid">
+          <div class="roi-tile">
+            <span>考核過關率（Days 模型）</span>
+            <strong id="days-eval-rate" class="mono accent-cyan">—</strong>
+            <small id="days-eval-rate-sub" class="mono">—</small>
+          </div>
+          <div class="roi-tile highlight">
+            <span>預期考核過關天數</span>
+            <strong id="days-eval-mean" class="mono accent-emerald">—</strong>
+            <small id="days-eval-median" class="mono">—</small>
+          </div>
+          <div class="roi-tile">
+            <span>出金階段預期天數（考核後）</span>
+            <strong id="days-funded-mean" class="mono">—</strong>
+            <small id="days-funded-sub" class="mono">—</small>
+          </div>
+          <div class="roi-tile highlight">
+            <span>考核 → 出金 總預期天數</span>
+            <strong id="days-total-mean" class="mono accent-emerald">—</strong>
+            <small id="days-total-sub" class="mono">—</small>
+          </div>
+          <div class="roi-tile">
+            <span>每日期望值</span>
+            <strong id="days-daily-ev" class="mono">—</strong>
+            <small id="days-daily-ev-sub" class="mono">—</small>
+          </div>
+          <div class="roi-tile">
+            <span>平均交易筆數</span>
+            <strong id="days-avg-trades" class="mono">—</strong>
+            <small id="days-avg-trades-sub" class="mono">—</small>
+          </div>
+          <div class="roi-tile">
+            <span>綜合出金率（Days 模型）</span>
+            <strong id="days-payout-rate" class="mono">—</strong>
+            <small id="days-payout-rate-sub" class="mono">—</small>
+          </div>
+          <div class="roi-tile">
+            <span>達出金約需週數</span>
+            <strong id="days-total-weeks" class="mono">—</strong>
+            <small class="mono">以每週 5 個交易日計</small>
+          </div>
+        </div>
+
+        <p id="days-insight-text" class="insight-text">正在模擬交易天數...</p>
+      </section>
+
+      <!-- Card 11: Selected $R Summary -->
+      <section class="bento-card span-12 summary-card" id="card-summary">
+        <div class="card-head">
+          <div>
+            <span class="card-kicker">11 · SELECTED $R SUMMARY</span>
+            <h2>選定 <span id="sum-r-label" class="mono">$400</span> 總結</h2>
+          </div>
+          <span class="chip-info">依上方所選 $R 即時更新</span>
+        </div>
+
+        <div class="summary-hero">
+          <div class="summary-hero-main">
+            <span class="hero-label">預期通過考核天數</span>
+            <strong id="sum-days-eval" class="mono accent-cyan">—</strong>
+            <small id="sum-days-eval-sub" class="mono">—</small>
+          </div>
+          <div class="summary-hero-main">
+            <span class="hero-label">預期取得出金天數（考核 + 出金）</span>
+            <strong id="sum-days-payout" class="mono accent-emerald">—</strong>
+            <small id="sum-days-payout-sub" class="mono">—</small>
+          </div>
+          <div class="summary-hero-main">
+            <span class="hero-label">投入成本 Spend</span>
+            <strong id="sum-spend" class="mono accent-coral">—</strong>
+            <small id="sum-spend-sub" class="mono">—</small>
+          </div>
+          <div class="summary-hero-main">
+            <span class="hero-label">預期出金 Gain</span>
+            <strong id="sum-gain" class="mono accent-emerald">—</strong>
+            <small id="sum-gain-sub" class="mono">—</small>
+          </div>
+        </div>
+
+        <div class="roi-summary-grid">
+          <div class="roi-tile highlight">
+            <span>預期淨利</span>
+            <strong id="sum-net" class="mono">—</strong>
+            <small id="sum-net-sub" class="mono">—</small>
+          </div>
+          <div class="roi-tile">
+            <span>預期 ROI</span>
+            <strong id="sum-roi" class="mono">—</strong>
+            <small id="sum-roi-sub" class="mono">—</small>
+          </div>
+          <div class="roi-tile">
+            <span>考核過關率 / 綜合出金率</span>
+            <strong id="sum-rates" class="mono">—</strong>
+            <small id="sum-rates-sub" class="mono">—</small>
+          </div>
+          <div class="roi-tile">
+            <span>每日期望值</span>
+            <strong id="sum-daily-ev" class="mono">—</strong>
+            <small id="sum-daily-ev-sub" class="mono">—</small>
+          </div>
+        </div>
+
+        <p id="summary-sentence" class="insight-text">—</p>
       </section>
 
     </main>

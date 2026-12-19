@@ -6,6 +6,7 @@ import {
   generateRiskSweep,
   generateSensitivityMatrix,
   runCohortSimulation,
+  runDaysSimulation,
   solveExactPhase,
 } from './engine.js';
 import { renderEquityFanChart, renderRiskCurveChart } from './charts.js';
@@ -69,6 +70,10 @@ const fmtDollar = (v) =>
 
 const fmtPct = (v, digits = 1) => `${(v * 100).toFixed(digits)}%`;
 
+const fmtDays = (v) => (Number.isFinite(v) && v > 0 ? `${v.toFixed(1)} 天` : '—');
+
+const fmtSignedR = (v, digits = 2) => `${v >= 0 ? '+' : ''}${v.toFixed(digits)}R`;
+
 const $ = (id) => document.getElementById(id);
 
 function syncInputsFromConfig() {
@@ -94,6 +99,10 @@ function syncInputsFromConfig() {
   $('input-attempts').value = c.attempts;
   $('select-funded-dd-mode').value = c.fundedDrawdownMode;
   $('toggle-multicycle').checked = c.payoutCycles > 1;
+
+  $('input-daily-max-trades').value = c.dailyMaxTrades;
+  $('input-daily-win-r').value = c.dailyWinR;
+  $('input-daily-loss-r').value = c.dailyLossR;
 
   $('btn-apex-pa').classList.toggle('active', c.activationFee > 0);
 
@@ -154,6 +163,7 @@ function renderAll() {
   const sweep = generateRiskSweep(c);
   const inspected = evaluateRiskPoint(c, c.selectedRisk);
   const cohort = runCohortSimulation(c, c.selectedRisk, state.seed, 36);
+  const daysRes = runDaysSimulation(c, c.selectedRisk, { trials: 24000, seed: state.seed });
 
   // 3. Optimal Recommendation Card
   $('opt-best-r').textContent = fmtDollar(sweep.bestRoi.riskAmount);
@@ -274,10 +284,152 @@ function renderAll() {
   renderEquityFanChart($('chart-equity-fan'), cohort, c);
 
   // 7. Table
-  renderTable(sweep);
+  const daysByRisk = new Map();
+  daysByRisk.set(c.selectedRisk, daysRes);
+  for (const row of sweep.results) {
+    if (row.riskAmount === c.selectedRisk) continue;
+    daysByRisk.set(
+      row.riskAmount,
+      runDaysSimulation(c, row.riskAmount, { trials: 2000, seed: state.seed })
+    );
+  }
+  renderTable(sweep, daysByRisk);
 
   // 8. Sensitivity Matrix
   renderHeatmap(c);
+
+  // 9. Days card & Selected $R bottom summary
+  renderDaysSection(c, daysRes);
+  renderSummary(c, daysRes);
+}
+
+function renderDaysSection(c, daysRes) {
+  const daily = daysRes.dailyStats;
+  $('days-r-chip').textContent = `R = ${fmtDollar(c.selectedRisk)}`;
+  $('days-daily-range').textContent = `每日區間：${daily.minDailyR.toFixed(1)}R ~ ${
+    daily.maxDailyR >= 0 ? '+' : ''
+  }${daily.maxDailyR.toFixed(1)}R`;
+
+  $('days-eval-rate').textContent = fmtPct(daysRes.evalPassRate, 1);
+  $('days-eval-rate-sub').textContent = `至結果平均 ${fmtDays(daysRes.evalMeanDaysOverall)} · 爆倉 ${fmtPct(
+    daysRes.evalBlownRate,
+    1
+  )}`;
+
+  $('days-eval-mean').textContent = fmtDays(daysRes.evalMeanDaysToPass);
+  $('days-eval-median').textContent = `中位 ${fmtDays(daysRes.evalMedianDaysToPass)} · P90 ${fmtDays(
+    daysRes.evalP90DaysToPass
+  )}`;
+
+  $('days-funded-mean').textContent = fmtDays(daysRes.fundedMeanDaysToPayout);
+  $('days-funded-sub').textContent = `考核後出金率 ${fmtPct(
+    daysRes.fundedPassGivenEvalPass,
+    1
+  )} · 中位 ${fmtDays(daysRes.fundedMedianDaysToPayout)}`;
+
+  $('days-total-mean').textContent = fmtDays(daysRes.totalMeanDaysToPayout);
+  $('days-total-sub').textContent = `中位 ${fmtDays(daysRes.totalMedianDaysToPayout)} · P90 ${fmtDays(
+    daysRes.totalP90DaysToPayout
+  )}`;
+
+  $('days-daily-ev').textContent = fmtSignedR(daily.expectancyR, 3);
+  $('days-daily-ev').className = `mono ${daily.expectancyR >= 0 ? 'accent-emerald' : 'accent-coral'}`;
+  $('days-daily-ev-sub').textContent = `${fmtDollar(daily.expectancyDollar)} / 交易日`;
+
+  $('days-avg-trades').textContent = `${daysRes.evalMeanTradesToPass.toFixed(1)} 筆`;
+  $('days-avg-trades-sub').textContent = `考核過關平均 · 達出金合計 ${daysRes.totalMeanTradesToPayout.toFixed(
+    1
+  )} 筆`;
+
+  $('days-payout-rate').textContent = fmtPct(daysRes.overallPayoutRate, 1);
+  $('days-payout-rate-sub').textContent = `過關率 × 考核後出金率`;
+
+  $('days-total-weeks').textContent =
+    daysRes.totalMeanDaysToPayout > 0 ? `${(daysRes.totalMeanDaysToPayout / 5).toFixed(1)} 週` : '—';
+
+  const distText = daily.distribution
+    .map((o) => `${o.r >= 0 ? '+' : ''}${o.r.toFixed(1)}R (${fmtPct(o.prob, 1)})`)
+    .join(' / ');
+
+  $('days-insight-text').innerHTML = `每日交易模型：勝率 <b>${fmtPct(c.winRate, 1)}</b>、單筆獲利 <b>+${c.dailyWinR}R</b>、單筆虧損 <b>-${c.dailyLossR}R</b>、每日最多 <b>${c.dailyMaxTrades}</b> 筆、首筆獲利即停；單日可能結果：${distText}。以 <b>${fmtDollar(
+    c.selectedRisk
+  )}</b> 風險計算（EOD 靜態回撤），預期 <b>${fmtDays(
+    daysRes.evalMeanDaysToPass
+  )}</b> 通過考核（中位 ${fmtDays(daysRes.evalMedianDaysToPass)}，過關率 ${fmtPct(
+    daysRes.evalPassRate,
+    1
+  )}），通過後再約 <b>${fmtDays(
+    daysRes.fundedMeanDaysToPayout
+  )}</b> 達出金門檻，合計約 <b>${fmtDays(daysRes.totalMeanDaysToPayout)}</b> 取得出金（中位 ${fmtDays(
+    daysRes.totalMedianDaysToPayout
+  )}）。`;
+}
+
+function renderSummary(c, daysRes) {
+  const payoutEach = Math.max(0, c.payoutTargetBalance - c.minRemainingBalance);
+  const daily = daysRes.dailyStats;
+  const net = daysRes.netProfit;
+  const roi = daysRes.roi;
+
+  $('sum-r-label').textContent = fmtDollar(c.selectedRisk);
+
+  $('sum-days-eval').textContent = fmtDays(daysRes.evalMeanDaysToPass);
+  $('sum-days-eval-sub').textContent = `中位 ${fmtDays(
+    daysRes.evalMedianDaysToPass
+  )} · 過關率 ${fmtPct(daysRes.evalPassRate, 1)}`;
+
+  $('sum-days-payout').textContent = fmtDays(daysRes.totalMeanDaysToPayout);
+  $('sum-days-payout-sub').textContent = `中位 ${fmtDays(
+    daysRes.totalMedianDaysToPayout
+  )} · P90 ${fmtDays(daysRes.totalP90DaysToPayout)} · 出金率 ${fmtPct(daysRes.overallPayoutRate, 1)}`;
+
+  $('sum-spend').textContent = fmtDollar(daysRes.totalCost);
+  $('sum-spend-sub').textContent = `${c.attempts} 次 × ${fmtDollar(c.evalCost)}${
+    c.activationFee > 0
+      ? ` + 啟動費 ${fmtDollar(c.activationFee)} × ${daysRes.expectedEvalPasses.toFixed(1)}`
+      : ''
+  }`;
+
+  $('sum-gain').textContent = fmtDollar(daysRes.expectedGrossPayout);
+  $('sum-gain-sub').textContent = `預期出金 ${daysRes.expectedPayoutAccounts.toFixed(
+    1
+  )} 次 × ${fmtDollar(payoutEach)}（首次出金）`;
+
+  $('sum-net').textContent = fmtDollar(net);
+  $('sum-net').className = `mono ${net >= 0 ? 'accent-emerald' : 'accent-coral'}`;
+  $('sum-net-sub').textContent = `單次投入期望值 ${fmtDollar(net / Math.max(1, c.attempts))}`;
+
+  $('sum-roi').textContent = `${roi >= 0 ? '+' : ''}${fmtPct(roi, 0)}`;
+  $('sum-roi').className = `mono ${roi >= 0 ? 'accent-emerald' : 'accent-coral'}`;
+  $('sum-roi-sub').textContent = `成本 ${fmtDollar(daysRes.totalCost)} → 出金 ${fmtDollar(
+    daysRes.expectedGrossPayout
+  )}`;
+
+  $('sum-rates').textContent = `${fmtPct(daysRes.evalPassRate, 1)} / ${fmtPct(
+    daysRes.overallPayoutRate,
+    1
+  )}`;
+  $('sum-rates-sub').textContent = `Days 模型 · EOD 靜態回撤 · 首次出金`;
+
+  $('sum-daily-ev').textContent = fmtSignedR(daily.expectancyR, 2);
+  $('sum-daily-ev').className = `mono ${daily.expectancyR >= 0 ? 'accent-emerald' : 'accent-coral'}`;
+  $('sum-daily-ev-sub').textContent = `${fmtDollar(daily.expectancyDollar)} / 交易日`;
+
+  $('summary-sentence').innerHTML = `以 <b>${fmtDollar(
+    c.selectedRisk
+  )}</b> 單筆風險投入 <b>${c.attempts}</b> 次（Days 模型：EOD 靜態回撤、每日最多 ${
+    c.dailyMaxTrades
+  } 筆、首筆獲利即停、+${c.dailyWinR}R / -${c.dailyLossR}R）：預期 <b>${fmtDays(
+    daysRes.evalMeanDaysToPass
+  )}</b> 通過考核（過關率 ${fmtPct(daysRes.evalPassRate, 1)}），再經 <b>${fmtDays(
+    daysRes.fundedMeanDaysToPayout
+  )}</b> 取得首次出金，合計約 <b>${fmtDays(
+    daysRes.totalMeanDaysToPayout
+  )}</b>（中位 ${fmtDays(
+    daysRes.totalMedianDaysToPayout
+  )}）。總花費 <b>${fmtDollar(daysRes.totalCost)}</b>，預期總出金 <b>${fmtDollar(
+    daysRes.expectedGrossPayout
+  )}</b>，淨利 <b>${fmtDollar(net)}</b>，ROI <b>${roi >= 0 ? '+' : ''}${fmtPct(roi, 0)}</b>。`;
 }
 
 function selectRiskAmount(risk) {
@@ -287,7 +439,7 @@ function selectRiskAmount(risk) {
   renderAll();
 }
 
-function renderTable(sweep) {
+function renderTable(sweep, daysByRisk = new Map()) {
   const tbody = $('combo-table-body');
   const selR = state.config.selectedRisk;
   const bestR = sweep.bestRoi.riskAmount;
@@ -299,6 +451,23 @@ function renderTable(sweep) {
       const roiCls = row.roi >= 0 ? 'accent-emerald' : 'accent-coral';
       const avgPassTradesText =
         row.evalExpectedPassTrades > 0 ? `${row.evalExpectedPassTrades.toFixed(1)} 筆` : '—';
+      const days = daysByRisk.get(row.riskAmount);
+      const evalDaysText =
+        days && days.evalMeanDaysToPass > 0 ? `${days.evalMeanDaysToPass.toFixed(1)} 天` : '—';
+      const payoutDaysText =
+        days && days.totalMeanDaysToPayout > 0
+          ? `${days.totalMeanDaysToPayout.toFixed(1)} 天`
+          : '—';
+      const evalDaysTitle = days
+        ? `中位 ${days.evalMedianDaysToPass.toFixed(1)} 天 · P90 ${days.evalP90DaysToPass.toFixed(
+            1
+          )} 天`
+        : '';
+      const payoutDaysTitle = days
+        ? `中位 ${days.totalMedianDaysToPayout.toFixed(1)} 天 · P90 ${days.totalP90DaysToPayout.toFixed(
+            1
+          )} 天`
+        : '';
       return `
         <tr data-risk="${row.riskAmount}" class="${isSel ? 'selected-row' : ''} ${isBest ? 'best-row' : ''}">
           <td>${fmtDollar(row.riskAmount)}</td>
@@ -306,6 +475,8 @@ function renderTable(sweep) {
           <td>${fmtPct(row.evalStaticPassRate, 1)}</td>
           <td>${fmtPct(row.evalTrailingPassRate, 1)}</td>
           <td>${avgPassTradesText}</td>
+          <td title="${evalDaysTitle}">${evalDaysText}</td>
+          <td title="${payoutDaysTitle}">${payoutDaysText}</td>
           <td>${fmtPct(row.overallFirstPayoutRate, 1)}</td>
           <td>${row.expectedFirstPayoutAccounts.toFixed(1)}</td>
           <td class="${roiCls}">${row.roi >= 0 ? '+' : ''}${fmtPct(row.roi, 0)}</td>
@@ -467,6 +638,25 @@ function bindEvents() {
     state.config.fundedDrawdownMode = e.target.value;
     scheduleRender();
   });
+
+  // Days-metric daily rule inputs
+  $('input-daily-max-trades').addEventListener('input', (e) => {
+    const v = Number(e.target.value);
+    if (!Number.isFinite(v) || v < 1) return;
+    state.config.dailyMaxTrades = Math.max(1, Math.min(10, Math.round(v)));
+    scheduleRender();
+  });
+
+  const bindDailyRInput = (id, key) => {
+    $(id).addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      if (!Number.isFinite(v) || v < 0.1) return;
+      state.config[key] = Math.max(0.1, Math.min(10, v));
+      scheduleRender();
+    });
+  };
+  bindDailyRInput('input-daily-win-r', 'dailyWinR');
+  bindDailyRInput('input-daily-loss-r', 'dailyLossR');
 
   $('toggle-multicycle').addEventListener('change', (e) => {
     state.config.payoutCycles = e.target.checked ? 4 : 1;

@@ -1031,17 +1031,90 @@ select:focus {
   margin: 10px 0 16px;
 }
 
+/* Days Card */
+.days-rule-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(120px, 180px)) minmax(0, 1fr);
+  gap: 10px 12px;
+  align-items: stretch;
+}
+
+.days-rule-note {
+  background: var(--bg-card-elevated);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  justify-content: center;
+}
+
+.days-rule-note strong {
+  font-size: 13px;
+  color: var(--accent-amber);
+}
+
+.days-rule-note span {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+/* Selected $R Bottom Summary */
+.summary-card {
+  border-color: rgba(129, 140, 248, 0.28);
+  background: linear-gradient(180deg, var(--bg-card), var(--bg-card-elevated));
+}
+
+.summary-hero {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.summary-hero-main {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.summary-hero-main .hero-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.summary-hero-main strong {
+  font-size: 24px;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.summary-hero-main small {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1140px) {
   .span-4 { grid-column: span 6; }
   .span-5, .span-7 { grid-column: span 12; }
   #card-optimal { grid-column: span 12; }
+  .days-rule-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .days-rule-note { grid-column: 1 / -1; }
+  .summary-hero { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 760px) {
   .app-shell { padding: 12px 12px 28px; }
   .span-4, .span-5, .span-6, .span-7 { grid-column: span 12; }
   .roi-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .summary-hero { grid-template-columns: 1fr; }
   .dd-penalty-box { grid-template-columns: 1fr; }
   .top-bar { padding: 12px 14px; }
   .preset-group { width: 100%; overflow-x: auto; }

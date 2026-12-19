@@ -28,6 +28,13 @@ export const DEFAULT_CONFIG = {
   attempts: 100,
   payoutCycles: 1, // 1 = first payout only; >1 = multi-payout lifecycle
   selectedRisk: 400,
+  // Daily (Days metric) trading rules:
+  // max 2 trades/day, stop after first win, win = +1.5R, loss = -1R
+  // -> daily outcomes range from -2R (two losses) to +1.5R (first-trade win)
+  dailyMaxTrades: 2,
+  dailyWinR: 1.5,
+  dailyLossR: 1,
+  dailyStopAfterWin: true,
 };
 
 function gcdInt(a, b) {
@@ -751,6 +758,310 @@ export function runCohortSimulation(config, riskAmount, seed = 42, samplePathsCo
     avgTradesToPassEval: evalPasses > 0 ? totalTradesPassedEval / evalPasses : 0,
     payoutCountsHistogram,
     samplePaths,
+  };
+}
+
+/**
+ * Quasi-static analytics for the daily trading rule:
+ * per-trade win = +winR, loss = -lossR, up to maxTradesPerDay trades, stop for the
+ * day after the first win.
+ */
+export function computeDailyStats({
+  winRate,
+  winR = 1.5,
+  lossR = 1,
+  maxTradesPerDay = 2,
+  stopAfterWin = true,
+  riskAmount = 1,
+}) {
+  const p = Math.max(0, Math.min(1, winRate));
+  const q = 1 - p;
+  const k = Math.max(1, Math.round(maxTradesPerDay));
+  const outcomes = [];
+  let expectancyR = 0;
+
+  const walk = (tradesDone, prob, rSum) => {
+    if (prob <= 0) return;
+    if (tradesDone >= k) {
+      expectancyR += prob * rSum;
+      outcomes.push({ r: rSum, prob });
+      return;
+    }
+    const winTotal = rSum + winR;
+    if (stopAfterWin) {
+      const wp = prob * p;
+      expectancyR += wp * winTotal;
+      if (wp > 0) outcomes.push({ r: winTotal, prob: wp });
+    } else {
+      walk(tradesDone + 1, prob * p, winTotal);
+    }
+    walk(tradesDone + 1, prob * q, rSum - lossR);
+  };
+  walk(0, 1, 0);
+
+  // Merge identical daily outcomes (e.g. loss-then-win is always winR - lossR)
+  const merged = new Map();
+  for (const o of outcomes) {
+    const key = o.r.toFixed(6);
+    const cur = merged.get(key) || { r: o.r, prob: 0 };
+    cur.prob += o.prob;
+    merged.set(key, cur);
+  }
+  const distribution = Array.from(merged.values()).sort((a, b) => b.r - a.r);
+
+  return {
+    expectancyR,
+    expectancyDollar: expectancyR * riskAmount,
+    maxDailyR: stopAfterWin ? winR : k * winR,
+    minDailyR: -k * lossR,
+    distribution,
+  };
+}
+
+/**
+ * Simulates one phase day-by-day using the personal daily rule:
+ *   - at most `maxTradesPerDay` trades per day
+ *   - stop for the day immediately after a winning trade (if stopAfterWin)
+ *   - each win = +winR * R, each loss = -lossR * R
+ *   - "static" drawdown is recalculated at end of day:
+ *       floor = max(floor, EOD balance - maxDrawdown)
+ *     e.g. balance reaches 50,300 at EOD with $2,000 DD -> floor becomes 48,300.
+ * Intraday, a trade that takes balance <= current floor is a breach.
+ */
+export function simulateDaysPhase({
+  startBalance,
+  initialFloor,
+  targetBalance,
+  maxDrawdown,
+  winRate,
+  riskAmount,
+  winR = 1.5,
+  lossR = 1,
+  maxTradesPerDay = 2,
+  stopAfterWin = true,
+  rng = Math.random,
+  maxDays = 2000,
+  recordPath = false,
+}) {
+  const k = Math.max(1, Math.round(maxTradesPerDay));
+  const winAmt = riskAmount * winR;
+  const lossAmt = riskAmount * lossR;
+  let balance = startBalance;
+  let floor = initialFloor;
+  let days = 0;
+  let trades = 0;
+  const path = recordPath ? [{ day: 0, balance, floor, trades: 0 }] : null;
+
+  if (targetBalance <= startBalance) {
+    return { passed: true, blown: false, timedOut: false, days: 0, trades: 0, endBalance: balance, floor, path };
+  }
+  if (startBalance <= floor || riskAmount <= 0 || winAmt <= 0 || lossAmt <= 0) {
+    const blown = startBalance <= floor && maxDrawdown > 0;
+    return { passed: false, blown, timedOut: !blown, days: 0, trades: 0, endBalance: balance, floor, path };
+  }
+  if (winRate <= 0 || maxDays <= 0) {
+    return { passed: false, blown: false, timedOut: true, days: 0, trades: 0, endBalance: balance, floor, path };
+  }
+
+  while (days < maxDays) {
+    days++;
+    let dayTrades = 0;
+
+    while (dayTrades < k) {
+      dayTrades++;
+      trades++;
+      if (rng() < winRate) {
+        balance += winAmt;
+        if (balance >= targetBalance) {
+          if (recordPath) path.push({ day: days, balance, floor, trades });
+          return { passed: true, blown: false, timedOut: false, days, trades, endBalance: balance, floor, path };
+        }
+        if (stopAfterWin) break;
+      } else {
+        balance -= lossAmt;
+        if (balance <= floor) {
+          if (recordPath) path.push({ day: days, balance, floor, trades });
+          return { passed: false, blown: true, timedOut: false, days, trades, endBalance: balance, floor, path };
+        }
+      }
+    }
+
+    // End-of-day static drawdown recalculation (floor only ratchets up)
+    const eodFloor = balance - maxDrawdown;
+    if (eodFloor > floor) floor = eodFloor;
+    if (recordPath) path.push({ day: days, balance, floor, trades });
+  }
+
+  return { passed: false, blown: false, timedOut: true, days, trades, endBalance: balance, floor, path };
+}
+
+function summarizeSamples(values) {
+  if (!values || values.length === 0) {
+    return { mean: 0, median: 0, p90: 0, min: 0, max: 0, count: 0 };
+  }
+  const sorted = [...values].sort((a, b) => a - b);
+  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  const quantile = (q) => {
+    const pos = (sorted.length - 1) * q;
+    const base = Math.floor(pos);
+    const rest = pos - base;
+    return sorted[base + 1] !== undefined
+      ? sorted[base] + rest * (sorted[base + 1] - sorted[base])
+      : sorted[base];
+  };
+  return {
+    mean,
+    median: quantile(0.5),
+    p90: quantile(0.9),
+    min: sorted[0],
+    max: sorted[sorted.length - 1],
+    count: values.length,
+  };
+}
+
+/**
+ * Runs a deterministic Monte Carlo simulation of the Days metric for a given $R:
+ *   - Expected days to pass Evaluation (conditional on passing)
+ *   - Expected days in Funded stage to first payout (conditional on passing)
+ *   - Total days from starting Evaluation to receiving the payout
+ *   - Evaluation / overall payout rates and average trades
+ * Uses the EOD static drawdown update for both phases.
+ */
+export function runDaysSimulation(config, riskAmount, options = {}) {
+  const { trials = 20000, seed = 20261219, maxDays = 2000 } = options;
+  const {
+    initialBalance,
+    maxDrawdown,
+    evalTargetProfit,
+    payoutTargetBalance,
+    minRemainingBalance,
+    winRate,
+    evalCost = 0,
+    activationFee = 0,
+    attempts = 100,
+    dailyMaxTrades = 2,
+    dailyWinR = 1.5,
+    dailyLossR = 1,
+    dailyStopAfterWin = true,
+  } = config;
+
+  const evalTargetBalance = initialBalance + evalTargetProfit;
+  const initialFloor = initialBalance - maxDrawdown;
+  const rng = createRng(seed);
+
+  let evalPasses = 0;
+  let evalBlown = 0;
+  let evalTimedOut = 0;
+  let payoutPasses = 0;
+  let evalPassTradesSum = 0;
+  let payoutTradesSum = 0;
+  const evalPassDays = [];
+  const evalAllDays = [];
+  const fundedPassDays = [];
+  const totalPayoutDays = [];
+
+  for (let i = 0; i < trials; i++) {
+    const evalSim = simulateDaysPhase({
+      startBalance: initialBalance,
+      initialFloor,
+      targetBalance: evalTargetBalance,
+      maxDrawdown,
+      winRate,
+      riskAmount,
+      winR: dailyWinR,
+      lossR: dailyLossR,
+      maxTradesPerDay: dailyMaxTrades,
+      stopAfterWin: dailyStopAfterWin,
+      rng,
+      maxDays,
+    });
+    evalAllDays.push(evalSim.days);
+
+    if (!evalSim.passed) {
+      if (evalSim.blown) evalBlown++;
+      else evalTimedOut++;
+      continue;
+    }
+
+    evalPasses++;
+    evalPassDays.push(evalSim.days);
+    evalPassTradesSum += evalSim.trades;
+
+    // Funded stage: start again at initialBalance, target first payout balance
+    const fundedSim = simulateDaysPhase({
+      startBalance: initialBalance,
+      initialFloor,
+      targetBalance: payoutTargetBalance,
+      maxDrawdown,
+      winRate,
+      riskAmount,
+      winR: dailyWinR,
+      lossR: dailyLossR,
+      maxTradesPerDay: dailyMaxTrades,
+      stopAfterWin: dailyStopAfterWin,
+      rng,
+      maxDays,
+    });
+
+    if (!fundedSim.passed) continue;
+
+    payoutPasses++;
+    fundedPassDays.push(fundedSim.days);
+    totalPayoutDays.push(evalSim.days + fundedSim.days);
+    payoutTradesSum += evalSim.trades + fundedSim.trades;
+  }
+
+  const evalDaysSummary = summarizeSamples(evalPassDays);
+  const fundedDaysSummary = summarizeSamples(fundedPassDays);
+  const totalDaysSummary = summarizeSamples(totalPayoutDays);
+  const evalOverallDays = summarizeSamples(evalAllDays);
+  const dailyStats = computeDailyStats({
+    winRate,
+    winR: dailyWinR,
+    lossR: dailyLossR,
+    maxTradesPerDay: dailyMaxTrades,
+    stopAfterWin: dailyStopAfterWin,
+    riskAmount,
+  });
+
+  const evalPassRate = trials > 0 ? evalPasses / trials : 0;
+  const overallPayoutRate = trials > 0 ? payoutPasses / trials : 0;
+  const payoutPerCycle = Math.max(0, (payoutTargetBalance ?? 0) - (minRemainingBalance ?? 0));
+  const expectedEvalPasses = attempts * evalPassRate;
+  const expectedPayoutAccounts = attempts * overallPayoutRate;
+  const totalCost = attempts * evalCost + expectedEvalPasses * activationFee;
+  const expectedGrossPayout = expectedPayoutAccounts * payoutPerCycle;
+  const netProfit = expectedGrossPayout - totalCost;
+  const roi = totalCost > 0 ? netProfit / totalCost : 0;
+
+  return {
+    trials,
+    riskAmount,
+    evalPassRate,
+    evalBlownRate: trials > 0 ? evalBlown / trials : 0,
+    evalTimedOutRate: trials > 0 ? evalTimedOut / trials : 0,
+    evalMeanDaysToPass: evalDaysSummary.mean,
+    evalMedianDaysToPass: evalDaysSummary.median,
+    evalP90DaysToPass: evalDaysSummary.p90,
+    evalMeanDaysOverall: evalOverallDays.mean,
+    evalMeanTradesToPass: evalPasses > 0 ? evalPassTradesSum / evalPasses : 0,
+    fundedPassGivenEvalPass: evalPasses > 0 ? payoutPasses / evalPasses : 0,
+    overallPayoutRate,
+    fundedMeanDaysToPayout: fundedDaysSummary.mean,
+    fundedMedianDaysToPayout: fundedDaysSummary.median,
+    fundedP90DaysToPayout: fundedDaysSummary.p90,
+    totalMeanDaysToPayout: totalDaysSummary.mean,
+    totalMedianDaysToPayout: totalDaysSummary.median,
+    totalP90DaysToPayout: totalDaysSummary.p90,
+    totalMeanTradesToPayout: payoutPasses > 0 ? payoutTradesSum / payoutPasses : 0,
+    payoutPerCycle,
+    expectedEvalPasses,
+    expectedPayoutAccounts,
+    totalCost,
+    expectedGrossPayout,
+    netProfit,
+    roi,
+    dailyStats,
   };
 }
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'propfirm-sim-v2';
+const CACHE_NAME = 'propfirm-sim-v3';
 
 const PRECACHE_ASSETS = [
   './',
