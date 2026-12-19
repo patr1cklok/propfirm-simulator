@@ -8,8 +8,8 @@ import {
   runCohortSimulation,
   runDaysSimulation,
   solveExactPhase,
-} from './engine.js';
-import { renderEquityFanChart, renderRiskCurveChart } from './charts.js';
+} from './engine.js?v=3';
+import { renderEquityFanChart, renderRiskCurveChart } from './charts.js?v=3';
 
 const STORAGE_KEY = 'propfirm_sim_config_v1';
 

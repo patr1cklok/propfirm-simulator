@@ -1,13 +1,13 @@
-const CACHE_NAME = 'propfirm-sim-v3';
+const CACHE_NAME = 'propfirm-sim-v4';
 
 const PRECACHE_ASSETS = [
   './',
   './index.html',
-  './styles.css',
+  './styles.css?v=3',
   './manifest.webmanifest',
-  './src/engine.js',
-  './src/charts.js',
-  './src/app.js',
+  './src/engine.js?v=3',
+  './src/charts.js?v=3',
+  './src/app.js?v=3',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -40,18 +40,14 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const fetchPromise = fetch(event.request)
-        .then((response) => {
-          if (response && response.status === 200 && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached);
-
-      return cached || fetchPromise;
-    })
+    fetch(event.request)
+      .then((response) => {
+        if (response && response.status === 200 && response.type === 'basic') {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(event.request).then((cached) => cached || Response.error()))
   );
 });
